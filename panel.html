@@ -397,10 +397,18 @@ function activeTemplate() {
   if (state.activeTpl === NO_TPL) return { id: NO_TPL, name: "Bez tekstu", text: "" };
   return state.templates.find(t => t.id === state.activeTpl) || state.templates[0] || { name: "", text: DEFAULT_TEMPLATE };
 }
+// Zmiana wybranego szablonu (inne okienko, nie edycja tekstu) resetuje
+// znaczniki „wysłano” dla bieżącego terminu — przyciski znów pokazują „Napisz”.
+function setActiveTpl(id) {
+  if (id === state.activeTpl) return;
+  state.activeTpl = id;
+  state.sent = {};
+  lsSet(LS.sent + dateKey(), JSON.stringify(state.sent));
+}
 function addTemplate() {
   const id = "t" + Date.now().toString(36);
   state.templates.push({ id, name: "Nowy szablon", text: "Hej {imie}! " });
-  state.activeTpl = id;
+  setActiveTpl(id);
   saveTemplates(); render();
   const el = document.getElementById("tplText_" + id);
   if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
@@ -410,7 +418,7 @@ function deleteTemplate(id) {
   const t = state.templates.find(x => x.id === id);
   if (!t || !confirm(`Usunąć szablon „${t.name}”?`)) return;
   state.templates = state.templates.filter(x => x.id !== id);
-  if (state.activeTpl === id) state.activeTpl = state.templates[0].id;   // (NO_TPL nie da się usunąć)
+  if (state.activeTpl === id) setActiveTpl(state.templates[0].id);   // (NO_TPL nie da się usunąć)
   saveTemplates(); render();
 }
 function previewText() {
@@ -718,7 +726,7 @@ document.addEventListener("click", (e) => {
   if (b.id === "refreshBtn") return refresh();
   if (b.id === "tplBtn" || b.id === "tplChip") { state.tplOpen = !state.tplOpen; return render(); }
   if (b.id === "tplAdd") return addTemplate();
-  if (b.dataset.tplPick) { state.activeTpl = b.dataset.tplPick; saveTemplates(); return render(); }
+  if (b.dataset.tplPick) { setActiveTpl(b.dataset.tplPick); saveTemplates(); return render(); }
   if (b.dataset.tplDel) return deleteTemplate(b.dataset.tplDel);
 });
 document.addEventListener("input", (e) => {
