@@ -271,7 +271,32 @@ function messengerUrl(raw) {
 }
 // Zawsze m.me — tak jak przycisk kontaktu w index.html (intent fb-messenger://
 // otwierał czat jako „Instagram” i Messenger go blokował).
-function openUrl(raw) { return messengerUrl(raw); }
+
+/* ---------- WhatsApp ---------- */
+// Przyjmuje: 511 915 628, +48 511-915-628, 0048511915628, 48511915628,
+// wa.me/48511915628, api.whatsapp.com/send?phone=48511915628.
+// Zwraca numer w formacie międzynarodowym bez „+” albo "".
+function whatsappNumber(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const m = s.match(/^(?:https?:\/\/)?(?:www\.)?(?:wa\.me\/|(?:api\.)?whatsapp\.com\/send\/?\?(?:.*&)?phone=)\+?(\d{6,15})/i);
+  if (m) return m[1];
+  if (!/^[+\d\s\-().]+$/.test(s)) return "";
+  let d = s.replace(/\D/g, "");
+  if (s.startsWith("00")) d = d.slice(2);
+  const formatted = /^\+|^00|[\s\-().]/.test(s);
+  if (d.length === 9) return "48" + d;                        // polski numer bez kierunkowego
+  if (d.length === 11 && d.startsWith("48")) return d;
+  if (formatted && d.length >= 8 && d.length <= 15) return d; // inny kraj, zapisany z „+” lub spacjami
+  return "";
+}
+function isWhatsApp(raw) { return !!whatsappNumber(raw); }
+// Numer telefonu → WhatsApp (z gotowym tekstem), w innym wypadku → Messenger.
+function chatUrl(raw, text) {
+  const wa = whatsappNumber(raw);
+  if (wa) return "https://wa.me/" + wa + (text ? "?text=" + encodeURIComponent(text) : "");
+  return messengerUrl(raw);
+}
 
 /* ---------- wiadomość ---------- */
 function firstName(full) { return String(full).trim().split(/\s+/)[0] || full; }
@@ -494,12 +519,18 @@ function copyTextSync(text) {
 
 // Wywoływane w handlerze kliknięcia linku <a>. NIE blokuje nawigacji —
 // to samo stuknięcie otwiera Messengera (Android wymaga gestu użytkownika).
-function onSendClick(i) {
+function onSendClick(i, a) {
   const c = state.contacts[i];
   const text = buildMessage(c, state.date);
   state.sent[c.name] = Date.now();
   lsSet(LS.sent + dateKey(), JSON.stringify(state.sent));
-  if (!text) toast("💬 Otwieram czat (bez kopiowania tekstu)");
+  if (isWhatsApp(c.link)) {
+    // Aktualny tekst w linku (szablon mógł się zmienić od ostatniego przerysowania).
+    if (a) a.href = chatUrl(c.link, text);
+    if (text) copyTextSync(text);   // zapas, gdyby WhatsApp nie wstawił tekstu
+    toast(text ? "🟢 Otwieram WhatsApp z gotową wiadomością" : "🟢 Otwieram WhatsApp");
+  }
+  else if (!text) toast("💬 Otwieram czat (bez kopiowania tekstu)");
   else {
     const copied = copyTextSync(text);
     toast(copied ? "📋 Skopiowano — wklej w czacie" : "⚠️ Nie udało się skopiować tekstu", !copied);
@@ -583,7 +614,7 @@ function timeStr(ts) { const d = new Date(ts); return pad(d.getHours()) + ":" + 
 function visibleRows() {
   const q = norm(state.search);
   return state.contacts
-    .map((c, i) => ({ c, i, isIn: state.players.has(norm(c.name)), wasSent: !!state.sent[c.name], hasLink: !!messengerUrl(c.link) }))
+    .map((c, i) => ({ c, i, isIn: state.players.has(norm(c.name)), wasSent: !!state.sent[c.name], hasLink: !!chatUrl(c.link) }))
     .filter(r => !q || norm(r.c.name).includes(q))
     .filter(r => {
       switch (state.filter) {
@@ -610,7 +641,7 @@ function renderPanel() {
   const all = state.contacts;
   const inCount = all.filter(c => state.players.has(norm(c.name))).length;
   const sentCount = all.filter(c => state.sent[c.name]).length;
-  const noLink = all.filter(c => !messengerUrl(c.link)).length;
+  const noLink = all.filter(c => !chatUrl(c.link)).length;
   const rows = visibleRows();
   const filters = [
     ["all", "Wszyscy"], ["todo", "Do wysłania"], ["sent", "Wysłane"], ["in", "Zapisani"], ["nolink", "Bez linku"],
@@ -624,7 +655,8 @@ function renderPanel() {
       const st = [];
       if (isIn) st.push(`<span class="s-in">✓ zapisany</span>`);
       if (wasSent) st.push(`<span class="s-sent">wysłano ${timeStr(state.sent[c.name])}</span>`);
-      if (!hasLink) st.push(`<span class="s-nolink">${c.link ? "zły link w kol. C (to nie profil)" : "brak linku w kol. C"}</span>`);
+      if (!hasLink) st.push(`<span class="s-nolink">${c.link ? "zły link/numer w kol. C" : "brak linku/numeru w kol. C"}</span>`);
+      const wa = hasLink && isWhatsApp(c.link);
       return `
         <li class="row${isIn ? " is-in" : ""}">
           <div class="who">
@@ -632,7 +664,7 @@ function renderPanel() {
             <div class="status">${st.join(" · ") || "&nbsp;"}</div>
           </div>
           ${hasLink
-            ? `<a class="send${wasSent ? " was-sent" : ""}" data-send="${i}" href="${esc(openUrl(c.link))}" target="_blank" rel="noopener" aria-label="${state.activeTpl === NO_TPL ? "Otwórz" : "Kopiuj wiadomość i otwórz"} czat z ${esc(c.name)}">💬 ${wasSent ? "Jeszcze raz" : "Napisz"}</a>`
+            ? `<a class="send${wasSent ? " was-sent" : ""}" data-send="${i}" href="${esc(chatUrl(c.link, buildMessage(c, state.date)))}" target="_blank" rel="noopener" aria-label="${wa ? "Otwórz WhatsApp" : (state.activeTpl === NO_TPL ? "Otwórz" : "Kopiuj wiadomość i otwórz") + " czat"} z ${esc(c.name)}">${wa ? "🟢" : "💬"} ${wasSent ? "Jeszcze raz" : "Napisz"}</a>`
             : `<button class="send" disabled>💬 Napisz</button>`}
           <button class="toggle${isIn ? " on" : ""}${busy ? " busy" : ""}" data-toggle="${i}" aria-pressed="${isIn}" aria-label="Zapisany na ${state.date.long} ${state.date.label}">
             <span class="box">${isIn ? "✓" : ""}</span>Gra
@@ -717,7 +749,7 @@ function render() {
 /* ---------- zdarzenia (delegacja) ---------- */
 document.addEventListener("click", (e) => {
   const a = e.target.closest("a[data-send]");
-  if (a) return onSendClick(+a.dataset.send);   // bez preventDefault — link otwiera Messengera
+  if (a) return onSendClick(+a.dataset.send, a);   // bez preventDefault — link otwiera Messengera
   const b = e.target.closest("button");
   if (!b) return;
   if (b.dataset.toggle !== undefined) return togglePlayer(+b.dataset.toggle);
